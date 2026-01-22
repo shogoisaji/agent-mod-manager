@@ -60,7 +60,7 @@ pub fn get_tool_skill_path(tool: &str, skill_name: &str) -> Option<PathBuf> {
     let path = match tool {
         "claude" => home.join(".claude").join("skills").join(skill_name),
         "opencode" => home.join(".config").join("opencode").join("skill").join(skill_name),
-        "antigravity" => home.join(".gemini").join("antigravity").join("skills").join(skill_name),
+        "antigravity" => home.join(".gemini").join("antigravity").join("global_skills").join(skill_name),
         "codex" => home.join(".codex").join("skills").join(skill_name),
         _ => return None,
     };

@@ -18,12 +18,25 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        // Updated Logic:
+        // macOS: Force ~/.config/agent-mod-manager/skills (User Preference)
+        // Windows/Linux: Use standard XDG/AppData paths via ProjectDirs
+        let default_source_dir = if cfg!(target_os = "macos") {
+             "~/.config/agent-mod-manager/skills".to_string()
+        } else if let Some(proj_dirs) = directories::ProjectDirs::from("", "", "agent-mod-manager") {
+            let path = proj_dirs.config_dir().join("skills");
+            collapse_tilde(&path)
+        } else {
+            "~/agent-mod-manager/skills".to_string()
+        };
+
         Self {
-            source_dir: "~/agent-mod-manager/skills".to_string(),
+            source_dir: default_source_dir,
             tools: vec![
                 "claude".to_string(),
                 "opencode".to_string(),
                 "antigravity".to_string(),
+                "gemini".to_string(),
                 "codex".to_string(),
             ],
             enabled_skills: Vec::new(),
@@ -59,12 +72,26 @@ pub fn collapse_tilde(path: &PathBuf) -> String {
 }
 
 impl Config {
+    pub fn get_config_dir() -> Result<PathBuf> {
+        if cfg!(target_os = "macos") {
+            if let Some(user_dirs) = UserDirs::new() {
+                return Ok(user_dirs.home_dir().join(".config").join("agent-mod-manager"));
+            }
+        }
+        
+        let proj_dirs = directories::ProjectDirs::from("", "", "agent-mod-manager")
+             .ok_or_else(|| anyhow::anyhow!("Failed to determine project directories"))?;
+        Ok(proj_dirs.config_dir().to_path_buf())
+    }
+
     pub fn load() -> Result<Self> {
-        let user_dirs = UserDirs::new().context("Failed to determine user home directory")?;
-        let config_dir = user_dirs.home_dir().join(".config").join("agent-mod-manager");
+        let config_dir = Self::get_config_dir()?;
         let config_path = config_dir.join("settings.json");
 
         if !config_path.exists() {
+            // Check for legacy/alternative locations only if main one is missing
+            // But with the new change, macOS main IS ~/.config, so no conflict there.
+            
             let config = Self::default();
             config.save().context("Failed to create default config file")?;
             return Ok(config);
@@ -79,8 +106,7 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
-        let user_dirs = UserDirs::new().context("Failed to determine user home directory")?;
-        let config_dir = user_dirs.home_dir().join(".config").join("agent-mod-manager");
+        let config_dir = Self::get_config_dir()?;
         
         if !config_dir.exists() {
             fs::create_dir_all(&config_dir)

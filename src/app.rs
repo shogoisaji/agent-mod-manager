@@ -175,7 +175,7 @@ impl App {
                 match self.settings_tab {
                     SettingsTab::Source => {}, 
                     SettingsTab::Tools => {
-                         let tool_count = 4;
+                         let tool_count = 5;
                          if self.settings_tool_index < tool_count - 1 {
                              self.settings_tool_index += 1;
                          } else {
@@ -220,7 +220,7 @@ impl App {
                  match self.settings_tab {
                     SettingsTab::Source => {},
                     SettingsTab::Tools => {
-                        let tool_count = 4;
+                        let tool_count = 5;
                         if self.settings_tool_index > 0 {
                             self.settings_tool_index -= 1;
                         } else {
@@ -264,7 +264,7 @@ impl App {
                      self.start_editing_source();
                 },
                 SettingsTab::Tools => {
-                     let supported = vec!["claude", "opencode", "antigravity", "codex"];
+                     let supported = vec!["claude", "opencode", "antigravity", "gemini", "codex"];
                      if let Some(tool) = supported.get(self.settings_tool_index) {
                          let tool_str = tool.to_string();
                          if self.config.tools.contains(&tool_str) {

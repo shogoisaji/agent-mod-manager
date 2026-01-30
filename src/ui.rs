@@ -103,7 +103,7 @@ fn render_sidebar(f: &mut Frame, app: &App, area: Rect) {
     let inner_area = block.inner(tools_area);
     f.render_widget(block, tools_area);
 
-    let supported = vec!["claude", "opencode", "antigravity", "codex"];
+    let supported = vec!["claude", "opencode", "antigravity", "gemini", "codex"];
     let mut tool_items = Vec::new();
     
     for tool in supported {
@@ -229,7 +229,7 @@ fn render_settings_screen(f: &mut Frame, app: &App, area: Rect) {
             f.render_widget(block, data_chunk);
         },
         SettingsTab::Tools => {
-             let supported = vec!["claude", "opencode", "antigravity", "codex"];
+             let supported = vec!["claude", "opencode", "antigravity", "gemini", "codex"];
              let tool_items: Vec<ListItem> = supported.iter().enumerate().map(|(i, t)| {
                 let is_active = app.config.tools.contains(&t.to_string());
                 let check = if is_active { "[x]" } else { "[ ]" };

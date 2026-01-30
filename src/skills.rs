@@ -61,6 +61,7 @@ pub fn get_tool_skill_path(tool: &str, skill_name: &str) -> Option<PathBuf> {
         "claude" => home.join(".claude").join("skills").join(skill_name),
         "opencode" => home.join(".config").join("opencode").join("skill").join(skill_name),
         "antigravity" => home.join(".gemini").join("antigravity").join("global_skills").join(skill_name),
+        "gemini" => home.join(".gemini").join("skills").join(skill_name),
         "codex" => home.join(".codex").join("skills").join(skill_name),
         _ => return None,
     };
@@ -92,13 +93,25 @@ pub fn sync_skills(config: &crate::config::Config, skills: &[Skill]) -> Result<(
 
 fn create_symlink(source: &Path, target: &Path) -> Result<()> {
     if target.exists() {
-        if target.is_symlink() {
-            let current_target = fs::read_link(target)?;
-             if current_target == source {
-                 return Ok(()); // already correct
-             }
-             // Wrong target, remove and recreate
+        let is_link = if cfg!(windows) {
+            target.is_symlink() || junction::exists(target).unwrap_or(false)
+        } else {
+            target.is_symlink()
+        };
+
+        if is_link {
+             // For simplicity, just remove and recreate if it exists as a link
+             // Checking exact target for Junction is slightly complex (read_link might work but need verification)
+             
+             #[cfg(unix)]
              fs::remove_file(target)?;
+             
+             #[cfg(windows)]
+             if target.is_dir() {
+                 fs::remove_dir(target).or_else(|_| fs::remove_file(target))?;
+             } else {
+                 fs::remove_file(target)?;
+             }
         } else {
              // It exists and is not a symlink. 
              // We do NOT want to overwrite real directories/files without warning.
@@ -113,16 +126,41 @@ fn create_symlink(source: &Path, target: &Path) -> Result<()> {
     }
     
     #[cfg(unix)]
-    std::os::unix::fs::symlink(source, target)?;
+    {
+        std::os::unix::fs::symlink(source, target)?;
+    }
+
     #[cfg(windows)]
-    std::os::windows::fs::symlink_dir(source, target)?;
+    {
+        // Use NTFS Junction instead of SymlinkDir to avoid Admin privilege requirement
+        junction::create(source, target)
+            .context("Failed to create directory junction on Windows.")?;
+    }
     
     Ok(())
 }
 
 fn remove_symlink(target: &Path) -> Result<()> {
-    if target.is_symlink() {
-        fs::remove_file(target)?;
+    if target.exists() {
+        // On Windows, a junction is a directory. On Unix, a symlink is a file (mostly).
+        #[cfg(unix)]
+        if target.is_symlink() {
+            fs::remove_file(target)?;
+        }
+
+        #[cfg(windows)]
+        {
+            // Check if it's a junction or symlink
+            if target.is_symlink() || junction::exists(target).unwrap_or(false) {
+                // Junctions are removed with remove_dir, symlinks with remove_file (often),
+                // but std::fs::remove_dir works for junctions.
+                if target.is_dir() {
+                     fs::remove_dir(target).or_else(|_| fs::remove_file(target))?;
+                } else {
+                     fs::remove_file(target)?;
+                }
+            }
+        }
     }
     Ok(())
 }

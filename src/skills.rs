@@ -93,11 +93,15 @@ pub fn sync_skills(config: &crate::config::Config, skills: &[Skill]) -> Result<(
 
 fn create_symlink(source: &Path, target: &Path) -> Result<()> {
     if target.exists() {
-        let is_link = if cfg!(windows) {
-            target.is_symlink() || junction::exists(target).unwrap_or(false)
-        } else {
-            target.is_symlink()
-        };
+        let is_link;
+        #[cfg(windows)]
+        {
+            is_link = target.is_symlink() || junction::exists(target).unwrap_or(false);
+        }
+        #[cfg(not(windows))]
+        {
+            is_link = target.is_symlink();
+        }
 
         if is_link {
              // For simplicity, just remove and recreate if it exists as a link

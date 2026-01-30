@@ -16,15 +16,25 @@ It acts as a central hub for your AI skills, allowing you to easily toggle them 
 
 ## Installation
 
-### Option 1: Pre-built Binaries (Recommended)
+### Option 1: Quick Install (Recommended)
 
-You can download the latest compiled binaries for macOS, Windows, and Linux from the [GitHub Releases](https://github.com/shogoisaji/agent-mod-manager/releases) page.
+**macOS / Linux:**
 
-1.  Download the archive for your OS.
-2.  Extract the binary (`amm` or `amm.exe`).
-3.  Place it in a directory included in your system's `PATH`.
+```sh
+curl -fsSL https://raw.githubusercontent.com/shogoisaji/agent-mod-manager/main/install.sh | sh
+```
 
-### Option 2: Build from Source
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/shogoisaji/agent-mod-manager/main/install.ps1 | iex
+```
+
+### Option 2: Manual Download
+
+You can download the compiled binaries manually from the [GitHub Releases](https://github.com/shogoisaji/agent-mod-manager/releases) page.
+
+### Option 3: Build from Source
 
 If you have the Rust toolchain installed:
 

@@ -79,7 +79,13 @@ pub fn run(app: &mut App) -> Result<()> {
                         }
                         CurrentScreen::Confirmation => {
                              match key.code {
-                                 KeyCode::Enter => app.confirm_action(),
+                                 KeyCode::Enter => {
+                                     let confirmed = app.confirmation_selection;
+                                     app.confirm_action();
+                                     if confirmed {
+                                         break;
+                                     }
+                                 }
                                  KeyCode::Esc | KeyCode::Char('n') => app.cancel_confirmation(),
                                  KeyCode::Left | KeyCode::Right | KeyCode::Char('h') | KeyCode::Char('l') | KeyCode::Tab => app.toggle_confirmation(),
                                  _ => {}

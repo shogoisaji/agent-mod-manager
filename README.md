@@ -13,6 +13,9 @@ It acts as a central hub for your AI skills, allowing you to easily toggle them 
 - **Symlink Synchronization**: Automatically creates or removes symlinks in each target tool's configuration directory based on your selection.
 - **Cross-Platform**: Works on macOS, Windows, and Linux.
 - **TUI Interface**: Simple, keyboard-driven interface to manage your skills efficiently.
+- **Settings TUI**: A built-in settings interface to easily configure the source directory, active coding agents, and manage tags.
+- **Tagging System**: Organize and filter your skills using tags.
+- **Skill Metadata**: Display descriptions for your skills within the TUI by providing a `SKILL.md` file.
 
 ## Installation
 
@@ -48,10 +51,13 @@ cargo install --path .
     ```sh
     amm
     ```
-2.  **Navigate**: Use `↑` / `↓` arrows or `j` / `k` keys.
-3.  **Toggle**: Press `Space` to enable or disable a skill.
-4.  **Save & Sync**: Press `Enter` to apply changes. This will update the symlinks for all configured tools.
-5.  **Quit**: Press `q` or `Esc`.
+2.  **Navigate Lists**: Use `↑` / `↓` arrows or `j` / `k` keys.
+3.  **Navigate Tabs**: Use `←` / `→` arrows or `h` / `l` keys.
+4.  **Toggle**: Press `Space` to enable or disable a skill.
+5.  **Settings**: Press `s` to enter or exit the settings menu.
+6.  **Assign Tags**: Press `t` to assign tags to a skill while in the main view.
+7.  **Save & Sync**: Press `Enter` to apply changes. This will update the symlinks for all configured tools.
+8.  **Quit**: Press `q` or `Esc`.
 
 ## Configuration
 
@@ -59,26 +65,48 @@ On the first run, `amm` will create a default configuration file.
 
 **Config Locations:**
 
-- **macOS / Linux**: `~/.config/agent-mod-manager/settings.json`
+- **macOS**: `~/.config/agent-mod-manager/settings.json`
+- **Linux**: `~/.config/agent-mod-manager/settings.json` (or your XDG config home)
 - **Windows**: `%APPDATA%\agent-mod-manager\settings.json`
 
 **Example `settings.json`:**
 
 ```json
 {
-  // Default path varies by OS:
-  // macOS / Linux: "~/.config/agent-mod-manager/skills"
-  // Windows:       "%APPDATA%\\agent-mod-manager\\skills"
   "source_dir": "~/.config/agent-mod-manager/skills",
-
-  "tools": ["claude", "opencode", "antigravity", "codex"],
-  "enabled_skills": ["git-helper", "python-utils"]
+  "tools": ["claude", "opencode", "antigravity", "gemini", "codex"],
+  "enabled_skills": ["git-helper", "python-utils"],
+  "skill_tags": {
+    "git-helper": ["git", "utility"]
+  },
+  "extra_tags": ["git", "utility", "python"]
 }
 ```
 
 - `source_dir`: The directory where you keep your actual skill files. The default location is inside the configuration directory.
 - `tools`: List of AI tools you want to manage.
 - `enabled_skills`: (Managed automatically) List of currently enabled skills.
+- `skill_tags`: (Managed automatically) Maps skills to their assigned tags.
+- `extra_tags`: (Managed automatically) List of custom tags you have created.
+
+### Tag System
+
+You can organize your skills using tags.
+- **Creating Tags**: Enter the Settings menu (`s`), navigate to the "Tags" tab (`←`/`→`), select "+ Add New Tag", and enter the tag name.
+- **Assigning Tags**: In the Home screen, select a skill and press `t` to assign existing tags to it.
+- **Filtering**: In the Home screen, use the left and right arrow keys (`←`/`→`) to navigate through your tags and filter the visible skills.
+
+### Skill Metadata
+
+You can provide a description for your skills that will appear in the TUI next to the skill name.
+
+Inside the directory of a skill, create a file named `SKILL.md`. In this file, you can specify a description using the prefix `description:`.
+
+**Example `SKILL.md`:**
+
+```md
+description: "A set of utilities for git operations."
+```
 
 ## Supported Tools
 
@@ -87,6 +115,7 @@ Currently supports configuration paths for:
 - **Claude Code**
 - **OpenCode**
 - **Antigravity**
+- **Gemini**
 - **Codex**
 
 _Note: You can customize tool paths in the source code or request support for new tools._

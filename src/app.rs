@@ -1,427 +1,270 @@
-use crate::config::Config;
-use crate::skills::{Skill, list_skills, sync_skills};
+use crate::config::{collapse_tilde, expand_tilde, Config};
+use crate::mcp::{
+    capture_claude_config, list_mcp_servers, restore_claude_config, sync_mcp_servers, McpServer,
+    McpStatus,
+};
+use crate::skills::{capture_skill_links, list_skills, restore_skill_links, sync_skills, Skill};
 use anyhow::Result;
-use std::collections::HashSet;
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum CurrentScreen {
     Home,
     Settings,
-    EditingSourcePath,
-    AddingTag,
-    SelectingTags,
+    EditingSkillsSourcePath,
     Confirmation,
 }
 
 #[derive(PartialEq, Clone, Copy, Debug)]
-pub enum SettingsTab {
-    Source,
-    Tools,
-    Tabs,
+pub enum HomeSection {
+    Skills,
+    McpServers,
 }
 
-impl SettingsTab {
-    fn next(&self) -> Self {
+impl HomeSection {
+    fn next(self) -> Self {
         match self {
-            SettingsTab::Source => SettingsTab::Tools,
-            SettingsTab::Tools => SettingsTab::Tabs,
-            SettingsTab::Tabs => SettingsTab::Source,
+            HomeSection::Skills => HomeSection::McpServers,
+            HomeSection::McpServers => HomeSection::Skills,
         }
     }
-    
-    fn prev(&self) -> Self {
-        match self {
-            SettingsTab::Source => SettingsTab::Tabs,
-            SettingsTab::Tools => SettingsTab::Source,
-            SettingsTab::Tabs => SettingsTab::Tools,
-        }
+
+    fn prev(self) -> Self {
+        self.next()
     }
 }
 
 pub struct App {
     pub config: Config,
     pub skills: Vec<Skill>,
-    pub filtered_skills: Vec<Skill>,
-    
+    pub mcp_servers: Vec<McpServer>,
     pub selected_index: usize,
     pub message: Option<String>,
-    
-    // Navigation
     pub current_screen: CurrentScreen,
-    pub available_tabs: Vec<String>, // Includes ALL
-    pub current_home_tab_index: usize,
-    
-    pub settings_tab: SettingsTab,
-    pub settings_tool_index: usize,
-    pub settings_tab_list_index: usize,
-    
-    // Tag Selection State
-    pub all_known_tags: Vec<String>, // For selection list
-    pub selected_tags_indices: HashSet<usize>, // Selected indices in all_known_tags
-    pub selecting_tag_index: usize, // Cursor in the popup list
-    
-    // Input
+    pub home_section: HomeSection,
     pub input_buffer: String,
-    pub editing_skill_index: Option<usize>,
-    
-    pub confirmation_selection: bool,
+    pub confirm_apply_yes: bool,
 }
 
 impl App {
     pub fn new() -> Result<Self> {
         let config = Config::load()?;
-        let skills = list_skills(&config.get_source_dir()).unwrap_or_default();
-        let mut app = Self {
+        let skills = list_skills(&config.get_skills_source_dir())?;
+        let mcp_servers = list_mcp_servers(&config.get_mcp_servers())?;
+
+        Ok(Self {
             config,
-            skills: skills.clone(),
-            filtered_skills: skills,
+            skills,
+            mcp_servers,
             selected_index: 0,
             message: None,
             current_screen: CurrentScreen::Home,
-            available_tabs: vec!["ALL".to_string()],
-            current_home_tab_index: 0,
-            settings_tab: SettingsTab::Source,
-            settings_tool_index: 0,
-            settings_tab_list_index: 0,
+            home_section: HomeSection::Skills,
             input_buffer: String::new(),
-            editing_skill_index: None,
-            all_known_tags: Vec::new(),
-            selected_tags_indices: HashSet::new(),
-            selecting_tag_index: 0,
-            confirmation_selection: true,
-        };
-        app.refresh_tabs(); 
-        Ok(app)
+            confirm_apply_yes: true,
+        })
     }
-    
-    pub fn refresh_tabs(&mut self) {
-        let mut tags = self.config.get_all_unique_tags();
-        let mut tabs = vec!["ALL".to_string()];
-        tabs.append(&mut tags);
-        self.available_tabs = tabs;
-        
-        if self.current_home_tab_index >= self.available_tabs.len() {
-            self.current_home_tab_index = 0;
-        }
-        self.filter_skills();
-    }
-    
-    pub fn filter_skills(&mut self) {
-        if self.current_home_tab_index == 0 {
-            self.filtered_skills = self.skills.clone();
-        } else {
-            let tag = &self.available_tabs[self.current_home_tab_index];
-            self.filtered_skills = self.skills.iter()
-                .filter(|s| self.config.get_tags_for_skill(&s.name).contains(tag))
-                .cloned()
-                .collect();
-        }
-        if self.selected_index >= self.filtered_skills.len() && !self.filtered_skills.is_empty() {
-             self.selected_index = self.filtered_skills.len() - 1;
-        }
-    }
-    
-    pub fn reload_skills(&mut self) -> Result<()> {
-        self.skills = list_skills(&self.config.get_source_dir()).unwrap_or_default();
-        self.refresh_tabs();
+
+    pub fn reload_data(&mut self) -> Result<()> {
+        self.skills = list_skills(&self.config.get_skills_source_dir())?;
+        self.mcp_servers = list_mcp_servers(&self.config.get_mcp_servers())?;
+        self.clamp_selection();
         Ok(())
     }
-    
-    // --- Navigation ---
-    
-    pub fn next_home_tab(&mut self) {
-        if self.current_home_tab_index < self.available_tabs.len() - 1 {
-            self.current_home_tab_index += 1;
-        } else {
-            self.current_home_tab_index = 0;
-        }
+
+    pub fn next_home_section(&mut self) {
+        self.home_section = self.home_section.next();
         self.selected_index = 0;
-        self.filter_skills();
+        self.clamp_selection();
     }
-    
-    pub fn prev_home_tab(&mut self) {
-        if self.current_home_tab_index > 0 {
-            self.current_home_tab_index -= 1;
-        } else {
-            self.current_home_tab_index = self.available_tabs.len() - 1;
-        }
+
+    pub fn prev_home_section(&mut self) {
+        self.home_section = self.home_section.prev();
         self.selected_index = 0;
-        self.filter_skills();
+        self.clamp_selection();
     }
-    
-    pub fn next_settings_tab(&mut self) {
-        self.settings_tab = self.settings_tab.next();
-        self.settings_tool_index = 0;
-        self.settings_tab_list_index = 0;
-    }
-    
-    pub fn prev_settings_tab(&mut self) {
-        self.settings_tab = self.settings_tab.prev();
-        self.settings_tool_index = 0;
-        self.settings_tab_list_index = 0;
-    }
-    
+
     pub fn next_item(&mut self) {
-        match self.current_screen {
-            CurrentScreen::Home => {
-                 if self.filtered_skills.is_empty() { return; }
-                 if self.selected_index < self.filtered_skills.len() - 1 {
-                     self.selected_index += 1;
-                 } else {
-                     self.selected_index = 0;
-                 }
-            },
-            CurrentScreen::Settings => {
-                match self.settings_tab {
-                    SettingsTab::Source => {}, 
-                    SettingsTab::Tools => {
-                         let tool_count = 5;
-                         if self.settings_tool_index < tool_count - 1 {
-                             self.settings_tool_index += 1;
-                         } else {
-                             self.settings_tool_index = 0;
-                         }
-                    },
-                    SettingsTab::Tabs => {
-                        let tags = self.config.get_all_unique_tags(); // Get REAL tags, excluding ALL
-                        let limit = tags.len(); // List + Add button
-                        if self.settings_tab_list_index < limit {
-                            self.settings_tab_list_index += 1;
-                        } else {
-                            self.settings_tab_list_index = 0;
-                        }
-                    }
-                }
-            },
-            CurrentScreen::SelectingTags => {
-                if !self.all_known_tags.is_empty() {
-                    if self.selecting_tag_index < self.all_known_tags.len() - 1 {
-                        self.selecting_tag_index += 1;
-                    } else {
-                        self.selecting_tag_index = 0;
-                    }
-                }
-            },
-            _ => {}
+        if self.current_screen != CurrentScreen::Home {
+            return;
         }
+
+        let len = self.current_item_count();
+        if len == 0 {
+            return;
+        }
+
+        self.selected_index = (self.selected_index + 1) % len;
     }
-    
+
     pub fn prev_item(&mut self) {
-        match self.current_screen {
-            CurrentScreen::Home => {
-                 if self.filtered_skills.is_empty() { return; }
-                 if self.selected_index > 0 {
-                     self.selected_index -= 1;
-                 } else {
-                     self.selected_index = self.filtered_skills.len() - 1;
-                 }
-            },
-            CurrentScreen::Settings => {
-                 match self.settings_tab {
-                    SettingsTab::Source => {},
-                    SettingsTab::Tools => {
-                        let tool_count = 5;
-                        if self.settings_tool_index > 0 {
-                            self.settings_tool_index -= 1;
-                        } else {
-                            self.settings_tool_index = tool_count - 1;
-                        }
-                    },
-                    SettingsTab::Tabs => {
-                        let tags = self.config.get_all_unique_tags();
-                        let limit = tags.len();
-                        if self.settings_tab_list_index > 0 {
-                            self.settings_tab_list_index -= 1;
-                        } else {
-                            self.settings_tab_list_index = limit;
-                        }
-                    }
-                }
-            },
-            CurrentScreen::SelectingTags => {
-                if !self.all_known_tags.is_empty() {
-                    if self.selecting_tag_index > 0 {
-                        self.selecting_tag_index -= 1;
-                    } else {
-                        self.selecting_tag_index = self.all_known_tags.len() - 1;
-                    }
-                }
-            },
-            _ => {}
+        if self.current_screen != CurrentScreen::Home {
+            return;
+        }
+
+        let len = self.current_item_count();
+        if len == 0 {
+            return;
+        }
+
+        if self.selected_index == 0 {
+            self.selected_index = len - 1;
+        } else {
+            self.selected_index -= 1;
         }
     }
-    
-    // --- Actions ---
-    
+
     pub fn toggle_current(&mut self) {
-        if self.current_screen == CurrentScreen::Home {
-            if let Some(skill) = self.filtered_skills.get(self.selected_index) {
-                self.config.toggle_skill(&skill.name);
-            }
-        } else if self.current_screen == CurrentScreen::Settings {
-            match self.settings_tab {
-                SettingsTab::Source => {
-                     self.start_editing_source();
-                },
-                SettingsTab::Tools => {
-                     let supported = vec!["claude", "opencode", "antigravity", "gemini", "codex"];
-                     if let Some(tool) = supported.get(self.settings_tool_index) {
-                         let tool_str = tool.to_string();
-                         if self.config.tools.contains(&tool_str) {
-                             self.config.tools.retain(|t| t != &tool_str);
-                         } else {
-                             self.config.tools.push(tool_str);
-                         }
-                     }
-                },
-                SettingsTab::Tabs => {
-                    let tags = self.config.get_all_unique_tags();
-                    if self.settings_tab_list_index == tags.len() {
-                        self.start_adding_tag();
+        match self.current_screen {
+            CurrentScreen::Home => match self.home_section {
+                HomeSection::Skills => {
+                    if let Some(skill) = self.skills.get(self.selected_index) {
+                        self.config.toggle_skill(&skill.name);
+                        let enabled = self.config.is_skill_enabled(&skill.name);
+                        self.message = Some(format!(
+                            "Skill {} {}",
+                            skill.name,
+                            if enabled { "enabled" } else { "disabled" }
+                        ));
                     }
                 }
-            }
-        } else if self.current_screen == CurrentScreen::SelectingTags {
-            if self.selected_tags_indices.contains(&self.selecting_tag_index) {
-                self.selected_tags_indices.remove(&self.selecting_tag_index);
-            } else {
-                self.selected_tags_indices.insert(self.selecting_tag_index);
-            }
-        }
-    }
-    
-    pub fn execute_apply(&mut self) {
-        match sync_skills(&self.config, &self.skills) {
-            Ok(_) => {
-                if let Err(e) = self.config.save() {
-                     self.message = Some(format!("Applied but failed to save config: {}", e));
-                } else {
-                     self.message = Some("Changes applied successfully".to_string());
+                HomeSection::McpServers => {
+                    if let Some(server) = self.mcp_servers.get_mut(self.selected_index) {
+                        server.status = match server.status {
+                            McpStatus::Enabled => McpStatus::Disabled,
+                            McpStatus::Disabled => McpStatus::Enabled,
+                        };
+                    }
                 }
+            },
+            CurrentScreen::Settings => self.start_editing_skills_source(),
+            CurrentScreen::Confirmation => {
+                self.confirm_apply_yes = !self.confirm_apply_yes;
             }
-            Err(e) => {
-                self.message = Some(format!("Error: {}", e));
-            }
+            _ => {}
         }
     }
 
     pub fn request_apply(&mut self) {
-        self.confirmation_selection = true; // Default to Yes
         self.current_screen = CurrentScreen::Confirmation;
-    }
-
-    pub fn confirm_action(&mut self) {
-        if self.confirmation_selection {
-            self.execute_apply();
-        }
-        self.current_screen = CurrentScreen::Home;
-    }
-    
-    pub fn cancel_confirmation(&mut self) {
-        self.current_screen = CurrentScreen::Home;
-    }
-
-    pub fn toggle_confirmation(&mut self) {
-        self.confirmation_selection = !self.confirmation_selection;
-    }
-    
-    // --- Input Modes ---
-    
-    pub fn enter_settings(&mut self) {
-        self.current_screen = CurrentScreen::Settings;
-        self.settings_tab = SettingsTab::Source; 
+        self.confirm_apply_yes = true;
         self.message = None;
     }
-    
+
+    pub fn execute_apply(&mut self) -> Result<()> {
+        let claude_snapshot = capture_claude_config()?;
+        let skill_snapshots = capture_skill_links(&self.skills)?;
+
+        match sync_mcp_servers(&self.mcp_servers)
+            .and_then(|_| sync_skills(&self.config, &self.skills))
+            .and_then(|_| self.config.save())
+        {
+            Ok(_) => {
+                self.current_screen = CurrentScreen::Home;
+                self.message = Some("Changes applied successfully".to_string());
+                Ok(())
+            }
+            Err(error) => {
+                let rollback_result = restore_claude_config(&claude_snapshot)
+                    .and_then(|_| restore_skill_links(&skill_snapshots));
+                self.current_screen = CurrentScreen::Home;
+                self.message = Some(match rollback_result {
+                    Ok(_) => format!("Error: {}", error),
+                    Err(rollback_error) => {
+                        format!("Error: {}; rollback failed: {}", error, rollback_error)
+                    }
+                });
+                Err(error)
+            }
+        }
+    }
+
+    pub fn confirm_apply(&mut self) -> bool {
+        if self.confirm_apply_yes {
+            return self.execute_apply().is_ok();
+        } else {
+            self.cancel_confirmation();
+        }
+
+        false
+    }
+
+    pub fn cancel_confirmation(&mut self) {
+        self.current_screen = CurrentScreen::Home;
+        self.message = Some("Apply canceled".to_string());
+    }
+
+    pub fn enter_settings(&mut self) {
+        self.current_screen = CurrentScreen::Settings;
+        self.message = None;
+    }
+
     pub fn exit_settings(&mut self) {
         self.current_screen = CurrentScreen::Home;
-        if let Err(e) = self.reload_skills() {
-            self.message = Some(format!("Error reloading skills: {}", e));
+    }
+
+    pub fn start_editing_skills_source(&mut self) {
+        self.current_screen = CurrentScreen::EditingSkillsSourcePath;
+        self.input_buffer = self.config.skills_source_dir.clone();
+    }
+
+    pub fn finish_editing_path(&mut self) {
+        if self.current_screen != CurrentScreen::EditingSkillsSourcePath {
+            return;
         }
-        let _ = self.config.save();
-    }
-    
-    pub fn start_editing_source(&mut self) {
-        self.current_screen = CurrentScreen::EditingSourcePath;
-        self.input_buffer = self.config.source_dir.clone();
-    }
-    
-    pub fn finish_editing_source(&mut self) {
-        self.config.source_dir = self.input_buffer.clone();
+
+        let trimmed = self.input_buffer.trim();
+        if trimmed.is_empty() {
+            self.message = Some("Skill store path cannot be empty".to_string());
+            return;
+        }
+
+        let previous_path = self.config.skills_source_dir.clone();
+        self.config.skills_source_dir = collapse_tilde(&expand_tilde(trimmed));
+        self.input_buffer.clear();
         self.current_screen = CurrentScreen::Settings;
-        self.input_buffer.clear();
-    }
-    
-    pub fn start_selecting_tags(&mut self) {
-        if let Some(skill) = self.filtered_skills.get(self.selected_index) {
-            if let Some(real_idx) = self.skills.iter().position(|s| s.name == skill.name) {
-                self.editing_skill_index = Some(real_idx);
-                self.all_known_tags = self.config.get_all_unique_tags();
-                let current_skill_tags = self.config.get_tags_for_skill(&skill.name);
-                
-                self.selected_tags_indices.clear();
-                for (i, tag) in self.all_known_tags.iter().enumerate() {
-                    if current_skill_tags.contains(tag) {
-                        self.selected_tags_indices.insert(i);
-                    }
+        if let Err(error) = self.config.save().and_then(|_| self.reload_data()) {
+            self.config.skills_source_dir = previous_path;
+            let rollback_result = self.config.save().and_then(|_| self.reload_data());
+            self.message = Some(match rollback_result {
+                Ok(_) => format!("Error reloading data: {}", error),
+                Err(rollback_error) => {
+                    format!(
+                        "Error reloading data: {}; rollback failed: {}",
+                        error, rollback_error
+                    )
                 }
-                
-                self.selecting_tag_index = 0;
-                self.current_screen = CurrentScreen::SelectingTags;
-            }
-        }
-    }
-    
-    pub fn finish_selecting_tags(&mut self) {
-        if let Some(idx) = self.editing_skill_index {
-            if let Some(skill) = self.skills.get(idx).cloned() { // Clone to avoid borrow conflict
-                let mut new_tags = Vec::new();
-                for i in &self.selected_tags_indices {
-                    if let Some(tag) = self.all_known_tags.get(*i) {
-                        new_tags.push(tag.clone());
-                    }
-                }
-                new_tags.sort(); // Sort for consistency
-                self.config.set_tags_for_skill(&skill.name, new_tags);
-                self.refresh_tabs();
-            }
-        }
-        self.current_screen = CurrentScreen::Home;
-        self.editing_skill_index = None;
-        self.selected_tags_indices.clear();
-        self.all_known_tags.clear();
-    }
-    
-    pub fn start_adding_tag(&mut self) {
-        self.current_screen = CurrentScreen::AddingTag;
-        self.input_buffer.clear();
-    }
-    
-    pub fn finish_adding_tag(&mut self) {
-        let tag = self.input_buffer.trim().to_string();
-        if !tag.is_empty() {
-            self.config.add_extra_tag(tag);
-            self.refresh_tabs();
-        }
-        self.current_screen = CurrentScreen::Settings;
-        self.input_buffer.clear();
-    }
-    
-    pub fn cancel_editing(&mut self) {
-        if self.current_screen == CurrentScreen::EditingSourcePath || self.current_screen == CurrentScreen::AddingTag {
-            self.current_screen = CurrentScreen::Settings;
+            });
         } else {
-            self.current_screen = CurrentScreen::Home;
+            self.message = Some("Skill store path updated".to_string());
         }
-        self.input_buffer.clear();
-        self.editing_skill_index = None;
     }
-    
+
+    pub fn cancel_editing(&mut self) {
+        self.input_buffer.clear();
+        self.current_screen = CurrentScreen::Settings;
+    }
+
     pub fn handle_input_char(&mut self, c: char) {
         self.input_buffer.push(c);
     }
-    
+
     pub fn handle_backspace(&mut self) {
         self.input_buffer.pop();
+    }
+
+    fn current_item_count(&self) -> usize {
+        match self.home_section {
+            HomeSection::Skills => self.skills.len(),
+            HomeSection::McpServers => self.mcp_servers.len(),
+        }
+    }
+
+    fn clamp_selection(&mut self) {
+        let len = self.current_item_count();
+        if len == 0 {
+            self.selected_index = 0;
+        } else if self.selected_index >= len {
+            self.selected_index = len - 1;
+        }
     }
 }

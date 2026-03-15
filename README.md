@@ -3,20 +3,27 @@
 ![Build Status](https://github.com/shogoisaji/agent-mod-manager/actions/workflows/ci.yml/badge.svg)
 ![Release](https://img.shields.io/github/v/release/shogoisaji/agent-mod-manager)
 
-**Agent Mod Manager** is a Terminal User Interface (TUI) tool designed to manage and synchronize "skills" (mods/extensions) for various AI coding assistants.
+**Agent Mod Manager** is a Terminal User Interface (TUI) for managing **Claude Code** agent skills and MCP servers.
 
-It acts as a central hub for your AI skills, allowing you to easily toggle them on or off across different tools like Claude Code, OpenCode, and others using simple symlinks.
+AMM stores skill configuration in `~/.config/amm/settings.json`, then applies the selected items into Claude Code's live locations:
+
+- Skills -> `~/.claude/skills`
+- MCP server list source -> `~/.config/amm/settings.json` (`mcp_servers_store`)
+- MCP apply target -> `~/.claude.json` (`mcpServers`)
+
+Unmanaged keys in `~/.claude.json` are preserved.
 
 ## Features
 
-- **Centralized Skill Management**: Store all your AI skills in one master directory.
-- **Symlink Synchronization**: Automatically creates or removes symlinks in each target tool's configuration directory based on your selection.
-- **Cross-Platform**: Works on macOS, Windows, and Linux.
-- **TUI Interface**: Simple, keyboard-driven interface to manage your skills efficiently.
+- Claude Code only
+- Skill store directory: `~/.config/amm/skill-store`
+- MCP server list is read from `~/.config/amm/settings.json`
+- MCP enabled state is applied to `~/.claude.json`
+- Apply skills and MCP servers from one TUI
 
 ## Installation
 
-### Option 1: Quick Install (Recommended)
+### Option 1: Quick Install
 
 **macOS / Linux:**
 
@@ -30,13 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/shogoisaji/agent-mod-manager/main/i
 irm https://raw.githubusercontent.com/shogoisaji/agent-mod-manager/main/install.ps1 | iex
 ```
 
-### Option 2: Manual Download
-
-You can download the compiled binaries manually from the [GitHub Releases](https://github.com/shogoisaji/agent-mod-manager/releases) page.
-
-### Option 3: Build from Source
-
-If you have the Rust toolchain installed:
+### Option 2: Build from Source
 
 ```sh
 cargo install --path .
@@ -44,52 +45,74 @@ cargo install --path .
 
 ## Usage
 
-1.  **Start the application**:
-    ```sh
-    amm
-    ```
-2.  **Navigate**: Use `↑` / `↓` arrows or `j` / `k` keys.
-3.  **Toggle**: Press `Space` to enable or disable a skill.
-4.  **Save & Sync**: Press `Enter` to apply changes. This will update the symlinks for all configured tools.
-5.  **Quit**: Press `q` or `Esc`.
+1. Start the application:
 
-## Configuration
+```sh
+ amm
+```
 
-On the first run, `amm` will create a default configuration file.
+2. Switch between `Skills` and `MCP Servers` with `←` / `→`.
+3. Move with `↑` / `↓` or `j` / `k`.
+4. Toggle the current item with `Space`.
+5. Press `Enter` to open confirm, then choose `Yes` / `No`. On `Yes`, changes are applied and AMM exits.
+6. Open settings with `s` to change the skill store path.
 
-**Config Locations:**
+## Managed Paths
 
-- **macOS / Linux**: `~/.config/agent-mod-manager/settings.json`
-- **Windows**: `%APPDATA%\agent-mod-manager\settings.json`
+On first run, AMM creates:
 
-**Example `settings.json`:**
+- Config: `~/.config/amm/settings.json`
+- Skill store: `~/.config/amm/skill-store/`
+
+Claude Code target paths:
+
+- Skills target: `~/.claude/skills`
+- MCP target: `~/.claude.json`
+
+## Config Example
 
 ```json
 {
-  // Default path varies by OS:
-  // macOS / Linux: "~/.config/agent-mod-manager/skills"
-  // Windows:       "%APPDATA%\\agent-mod-manager\\skills"
-  "source_dir": "~/.config/agent-mod-manager/skills",
-
-  "tools": ["claude", "opencode", "antigravity", "codex"],
-  "enabled_skills": ["git-helper", "python-utils"]
+  "skills_source_dir": "~/.config/amm/skill-store",
+  "enabled_skills": ["app-orchestrator", "skill-creator"],
+  "mcp_servers_store": {}
 }
 ```
 
-- `source_dir`: The directory where you keep your actual skill files. The default location is inside the configuration directory.
-- `tools`: List of AI tools you want to manage.
-- `enabled_skills`: (Managed automatically) List of currently enabled skills.
+## Skill Store Format
 
-## Supported Tools
+Place one skill directory per skill inside `~/.config/amm/skill-store`.
 
-Currently supports configuration paths for:
+Example:
 
-- **Claude Code**
-- **OpenCode**
-- **Antigravity**
-- **Codex**
+```text
+~/.config/amm/skill-store/
+  git-helper/
+    SKILL.md
+  rust-reviewer/
+    SKILL.md
+```
 
-_Note: You can customize tool paths in the source code or request support for new tools._
+## MCP Location
+
+Manage MCP servers directly in `~/.claude.json`.
+
+Display rules in the TUI:
+
+- `●` = server currently present in `~/.claude.json`
+
+Example:
+
+```json
+{
+  "mcp_servers_store": {
+    "maestro": {
+      "command": "maestro",
+      "args": ["mcp"]
+    }
+  }
+}
+```
 
 ## License
 

@@ -1,176 +1,197 @@
 use anyhow::{Context, Result};
 use directories::UserDirs;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde_json::{Map, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(default)]
 pub struct Config {
-    pub source_dir: String,  // Stored as ~/... format
-    pub tools: Vec<String>,
+    #[serde(default = "Config::default_skills_source_dir", alias = "source_dir")]
+    pub skills_source_dir: String,
+    #[serde(default)]
     pub enabled_skills: Vec<String>,
-    #[serde(default)]
-    pub skill_tags: HashMap<String, Vec<String>>,
-    #[serde(default)]
-    pub extra_tags: Vec<String>,
+    #[serde(
+        default = "Config::default_mcp_servers_store",
+        alias = "mcp_server_store",
+        alias = "mcpServers"
+    )]
+    pub mcp_servers_store: Map<String, Value>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        // Updated Logic:
-        // macOS: Force ~/.config/agent-mod-manager/skills (User Preference)
-        // Windows/Linux: Use standard XDG/AppData paths via ProjectDirs
-        let default_source_dir = if cfg!(target_os = "macos") {
-             "~/.config/agent-mod-manager/skills".to_string()
-        } else if let Some(proj_dirs) = directories::ProjectDirs::from("", "", "agent-mod-manager") {
-            let path = proj_dirs.config_dir().join("skills");
-            collapse_tilde(&path)
-        } else {
-            "~/agent-mod-manager/skills".to_string()
-        };
-
         Self {
-            source_dir: default_source_dir,
-            tools: vec![
-                "claude".to_string(),
-                "opencode".to_string(),
-                "antigravity".to_string(),
-                "gemini".to_string(),
-                "codex".to_string(),
-            ],
+            skills_source_dir: Self::default_skills_source_dir(),
             enabled_skills: Vec::new(),
-            skill_tags: HashMap::new(),
-            extra_tags: Vec::new(),
+            mcp_servers_store: Self::default_mcp_servers_store(),
         }
     }
-}
-
-/// Expand ~ to home directory
-pub fn expand_tilde(path: &str) -> PathBuf {
-    if path.starts_with("~/") {
-        if let Some(user_dirs) = UserDirs::new() {
-            return user_dirs.home_dir().join(&path[2..]);
-        }
-    } else if path == "~" {
-        if let Some(user_dirs) = UserDirs::new() {
-            return user_dirs.home_dir().to_path_buf();
-        }
-    }
-    PathBuf::from(path)
-}
-
-/// Collapse home directory to ~
-pub fn collapse_tilde(path: &PathBuf) -> String {
-    if let Some(user_dirs) = UserDirs::new() {
-        let home = user_dirs.home_dir();
-        if let Ok(relative) = path.strip_prefix(home) {
-            return format!("~/{}", relative.display());
-        }
-    }
-    path.to_string_lossy().to_string()
 }
 
 impl Config {
+    pub fn default_skills_source_dir() -> String {
+        "~/.config/amm/skill-store".to_string()
+    }
+
+    fn default_mcp_servers_store() -> Map<String, Value> {
+        Map::new()
+    }
+
     pub fn get_config_dir() -> Result<PathBuf> {
-        if cfg!(target_os = "macos") {
-            if let Some(user_dirs) = UserDirs::new() {
-                return Ok(user_dirs.home_dir().join(".config").join("agent-mod-manager"));
-            }
+        let user_dirs =
+            UserDirs::new().ok_or_else(|| anyhow::anyhow!("Failed to determine home directory"))?;
+        Ok(user_dirs.home_dir().join(".config").join("amm"))
+    }
+
+    pub fn config_path() -> Result<PathBuf> {
+        Ok(Self::get_config_dir()?.join("settings.json"))
+    }
+
+    fn legacy_config_paths() -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if let Some(user_dirs) = UserDirs::new() {
+            paths.push(
+                user_dirs
+                    .home_dir()
+                    .join(".claude")
+                    .join("amm")
+                    .join("settings.json"),
+            );
+            paths.push(
+                user_dirs
+                    .home_dir()
+                    .join(".config")
+                    .join("agent-mod-manager")
+                    .join("settings.json"),
+            );
         }
-        
-        let proj_dirs = directories::ProjectDirs::from("", "", "agent-mod-manager")
-             .ok_or_else(|| anyhow::anyhow!("Failed to determine project directories"))?;
-        Ok(proj_dirs.config_dir().to_path_buf())
+        paths
+    }
+
+    fn load_from_path(path: &Path) -> Result<Self> {
+        let content = fs::read_to_string(path)
+            .with_context(|| format!("Failed to read config file: {}", path.display()))?;
+        serde_json::from_str(&content)
+            .with_context(|| format!("Failed to deserialize config file: {}", path.display()))
     }
 
     pub fn load() -> Result<Self> {
-        let config_dir = Self::get_config_dir()?;
-        let config_path = config_dir.join("settings.json");
-
-        if !config_path.exists() {
-            // Check for legacy/alternative locations only if main one is missing
-            // But with the new change, macOS main IS ~/.config, so no conflict there.
-            
-            let config = Self::default();
-            config.save().context("Failed to create default config file")?;
+        let config_path = Self::config_path()?;
+        if config_path.exists() {
+            let config = Self::load_from_path(&config_path)?;
+            config.ensure_managed_storage_exists()?;
             return Ok(config);
         }
 
-        let content = fs::read_to_string(&config_path)
-            .context("Failed to read config file")?;
-        let config: Config = serde_json::from_str(&content)
-            .context("Failed to parse config file")?;
-            
+        for legacy_path in Self::legacy_config_paths() {
+            if legacy_path.exists() {
+                let config = Self::load_from_path(&legacy_path)?;
+                config.ensure_managed_storage_exists()?;
+                config
+                    .save()
+                    .context("Failed to migrate legacy config file")?;
+                return Ok(config);
+            }
+        }
+
+        let config = Self::default();
+        config.ensure_managed_storage_exists()?;
+        config
+            .save()
+            .context("Failed to create default config file")?;
         Ok(config)
     }
 
     pub fn save(&self) -> Result<()> {
+        self.ensure_managed_storage_exists()?;
+
         let config_dir = Self::get_config_dir()?;
-        
         if !config_dir.exists() {
-            fs::create_dir_all(&config_dir)
-                .context("Failed to create config directory")?;
+            fs::create_dir_all(&config_dir).with_context(|| {
+                format!(
+                    "Failed to create config directory: {}",
+                    config_dir.display()
+                )
+            })?;
         }
-        
+
         let config_path = config_dir.join("settings.json");
         let content = serde_json::to_string_pretty(self)?;
-        fs::write(config_path, content)
-            .context("Failed to write config file")?;
+        fs::write(&config_path, content)
+            .with_context(|| format!("Failed to write config file: {}", config_path.display()))?;
         Ok(())
     }
-    
-    /// Get source_dir as expanded PathBuf
-    pub fn get_source_dir(&self) -> PathBuf {
-        expand_tilde(&self.source_dir)
+
+    pub fn get_skills_source_dir(&self) -> PathBuf {
+        expand_tilde(&self.skills_source_dir)
     }
-    
-    /// Set source_dir from PathBuf (will collapse to tilde notation)
-    pub fn set_source_dir(&mut self, path: PathBuf) {
-        self.source_dir = collapse_tilde(&path);
+
+    pub fn get_mcp_servers(&self) -> Map<String, Value> {
+        self.mcp_servers_store.clone()
     }
-    
+
     pub fn is_skill_enabled(&self, skill_name: &str) -> bool {
-        self.enabled_skills.iter().any(|s| s == skill_name)
+        self.enabled_skills.iter().any(|skill| skill == skill_name)
     }
-    
+
     pub fn toggle_skill(&mut self, skill_name: &str) {
-        if let Some(index) = self.enabled_skills.iter().position(|s| s == skill_name) {
+        if let Some(index) = self
+            .enabled_skills
+            .iter()
+            .position(|skill| skill == skill_name)
+        {
             self.enabled_skills.remove(index);
         } else {
             self.enabled_skills.push(skill_name.to_string());
         }
     }
 
-    pub fn get_tags_for_skill(&self, skill_name: &str) -> Vec<String> {
-        self.skill_tags.get(skill_name).cloned().unwrap_or_default()
-    }
+    fn ensure_managed_storage_exists(&self) -> Result<()> {
+        let config_dir = Self::get_config_dir()?;
+        if !config_dir.exists() {
+            fs::create_dir_all(&config_dir).with_context(|| {
+                format!(
+                    "Failed to create config directory: {}",
+                    config_dir.display()
+                )
+            })?;
+        }
 
-    pub fn set_tags_for_skill(&mut self, skill_name: &str, tags: Vec<String>) {
-        if tags.is_empty() {
-            self.skill_tags.remove(skill_name);
-        } else {
-            self.skill_tags.insert(skill_name.to_string(), tags);
+        let skills_dir = self.get_skills_source_dir();
+        if !skills_dir.exists() {
+            fs::create_dir_all(&skills_dir).with_context(|| {
+                format!("Failed to create skill store: {}", skills_dir.display())
+            })?;
         }
-    }
-    
-    pub fn add_extra_tag(&mut self, tag: String) {
-        if !tag.trim().is_empty() && !self.extra_tags.contains(&tag) {
-            self.extra_tags.push(tag);
-        }
-    }
-    
-    pub fn get_all_unique_tags(&self) -> Vec<String> {
-        let mut tags: Vec<String> = self.skill_tags.values()
-            .flatten()
-            .cloned()
-            .collect();
-        // Add extra persistent tags
-        tags.extend(self.extra_tags.clone());
-        
-        tags.sort();
-        tags.dedup();
-        tags
+
+        Ok(())
     }
 }
+pub fn expand_tilde(path: &str) -> PathBuf {
+    if path == "~" {
+        if let Some(user_dirs) = UserDirs::new() {
+            return user_dirs.home_dir().to_path_buf();
+        }
+    }
 
+    if let Some(stripped) = path.strip_prefix("~/") {
+        if let Some(user_dirs) = UserDirs::new() {
+            return user_dirs.home_dir().join(stripped);
+        }
+    }
+
+    PathBuf::from(path)
+}
+
+pub fn collapse_tilde(path: &Path) -> String {
+    if let Some(user_dirs) = UserDirs::new() {
+        let home = user_dirs.home_dir();
+        if let Ok(relative) = path.strip_prefix(home) {
+            return format!("~/{}", relative.display());
+        }
+    }
+
+    path.to_string_lossy().to_string()
+}
